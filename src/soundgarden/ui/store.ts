@@ -1,5 +1,6 @@
 import type { Overrides, SourceKind } from '../types';
 import { NO_OVERRIDES } from '../types';
+import type { Scene } from '../runtime';
 
 export type Mode = 'hero' | 'playground' | 'immersive';
 
@@ -11,6 +12,7 @@ export interface ToastMessage {
 /** Coarse interface state. Per-frame values never live here (they would re-render React 60 times a second). */
 export interface UiState {
   mode: Mode;
+  scene: Scene;
   /** The source the person picked in the selector (it is only live once started). */
   selected: SourceKind | null;
   panelHidden: boolean;
@@ -25,6 +27,7 @@ export interface UiState {
 export class UiStore {
   private state: UiState = {
     mode: 'hero',
+    scene: 'line',
     selected: null,
     panelHidden: false,
     hudVisible: false,

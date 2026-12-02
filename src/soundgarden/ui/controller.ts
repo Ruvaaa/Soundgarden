@@ -90,8 +90,9 @@ export class Controller {
         const now = performance.now();
         if (now - lastAccent < 250) return;
         lastAccent = now;
-        root.style.setProperty('--sg-accent', rgbCss(f.params.colour.accent));
-        root.style.setProperty('--sg-accent-soft', rgbCss(f.params.colour.stops[2], 0.35));
+        const line = this.store.getState().scene === 'line';
+        root.style.setProperty('--sg-accent', rgbCss(line ? this.runtime.line.style.glow : f.params.colour.accent));
+        root.style.setProperty('--sg-accent-soft', rgbCss(line ? this.runtime.line.style.glow : f.params.colour.stops[2], 0.35));
       }),
     );
 
@@ -233,6 +234,12 @@ export class Controller {
 
   rerollComposition(): void {
     this.setOverrides({ seed: Math.floor(Math.random() * 1_000_000) + 1 });
+  }
+
+  setScene(scene: 'line' | 'gardens'): void {
+    if (this.store.getState().scene === scene) return;
+    this.store.set({ scene });
+    void this.runtime.setScene(scene);
   }
 
   /** `null` returns control to the autonomous environment director. */

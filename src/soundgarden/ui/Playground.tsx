@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { PALETTE_OVERRIDES } from '../translation/colour';
+import { LINE_FORMULAS } from '../translation/lineModel';
 import type { Explanation, ScalarKey } from '../types';
 import { useSoundgarden, useUi } from './context';
 import { hueName } from './format';
@@ -31,7 +32,7 @@ const WATCHED: ReadonlyArray<{ key: ScalarKey; label: string }> = [
 
 export function Playground() {
   const { controller } = useSoundgarden();
-  const { panelHidden } = useUi();
+  const { panelHidden, scene } = useUi();
   return (
     <>
       <div className="sg-topbar">
@@ -50,7 +51,8 @@ export function Playground() {
       {!panelHidden && (
         <aside className="sg-panel" aria-label="Playground">
           <SourceSection />
-          <Interpretation />
+          <SceneSection />
+          {scene === 'line' ? <LineFormulas /> : <Interpretation />}
           <Overrides />
         </aside>
       )}
@@ -210,7 +212,8 @@ function Interpretation() {
 
 function Overrides() {
   const { runtime, controller } = useSoundgarden();
-  const { overrides } = useUi();
+  const { overrides, scene } = useUi();
+  const gardens = scene === 'gardens';
   const pin = (key: 'motion' | 'density' | 'complexity' | 'shape', label: string) => {
     const v = overrides[key];
     return (
@@ -227,6 +230,8 @@ function Overrides() {
   };
   return (
     <Section title="Creative overrides" note="Optional. Left alone, Soundgarden decides everything from the music. These only nudge or pin the result.">
+      {gardens && (
+      <>
       <div className="sg-seg" role="radiogroup" aria-label="Environment">
         {ENV_CHOICES.map((e) => (
           <button key={e.label} type="button" role="radio" aria-checked={overrides.environment === e.id} className="sg-seg-btn" onClick={() => controller.setEnvironment(e.id)}>
@@ -238,6 +243,8 @@ function Overrides() {
       {pin('density', 'Particle density')}
       {pin('complexity', 'Complexity')}
       {pin('shape', 'Shape (organic → angular)')}
+      </>
+      )}
       <div className="sg-pin">
         <div className="sg-pin-head">
           <span>Sensitivity</span>
@@ -245,6 +252,7 @@ function Overrides() {
         </div>
         <Range value={overrides.sensitivity} min={0.4} max={2} step={0.01} label="Sensitivity" onChange={(x) => controller.setOverrides({ sensitivity: x })} />
       </div>
+      {gardens && (
       <div className="sg-pin">
         <div className="sg-pin-head">
           <span>Palette</span>
@@ -259,6 +267,7 @@ function Overrides() {
           ))}
         </div>
       </div>
+      )}
       <div className="sg-row spaced">
         <button type="button" className="sg-btn ghost small" onClick={() => controller.rerollComposition()}>
           Re-roll composition
@@ -268,6 +277,98 @@ function Overrides() {
         </button>
       </div>
       <p className="sg-note">Keys: I immersive · H panel · 1–4 environment · Space play/pause. {runtime.audio.sourceId ? '' : 'No source is playing.'}</p>
+    </Section>
+  );
+}
+
+function SceneSection() {
+  const { controller } = useSoundgarden();
+  const { scene } = useUi();
+  return (
+    <Section title="Picture">
+      <div className="sg-seg" role="radiogroup" aria-label="Picture">
+        <button type="button" role="radio" aria-checked={scene === 'line'} className="sg-seg-btn" onClick={() => controller.setScene('line')}>
+          The line
+        </button>
+        <button type="button" role="radio" aria-checked={scene === 'gardens'} className="sg-seg-btn" onClick={() => controller.setScene('gardens')}>
+          Gardens
+        </button>
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * The line scene: what is measured, and the formula behind every property of the line and the space.
+ * Values are written to the DOM from the frame loop (no React re-render per frame).
+ */
+function LineFormulas() {
+  const { runtime } = useSoundgarden();
+  const els = useRef(new Map<string, HTMLElement>());
+  const hear = useRef(new Map<string, HTMLElement>());
+  useEffect(() => {
+    let last = 0;
+    return runtime.onFrame((f) => {
+      const now = performance.now();
+      if (now - last < 100) return;
+      last = now;
+      for (const fm of LINE_FORMULAS) {
+        const el = els.current.get(fm.id);
+        const v = runtime.line.values[fm.id] ?? 0;
+        if (el) el.textContent = fm.unit === '°' ? `${Math.round(v)}°` : fm.id === 'beat' ? `${v.toFixed(2)} Hz` : v.toFixed(2);
+      }
+      const a = f.features;
+      const i = f.interpretation;
+      const set = (k: string, s: string): void => {
+        const el = hear.current.get(k);
+        if (el) el.textContent = s;
+      };
+      set('tempo', a.tempoBpm > 0 ? `${Math.round(a.tempoBpm)} BPM` : '—');
+      set('energy', i.energy.toFixed(2));
+      set('brightness', i.brightness.toFixed(2));
+      set('roughness', i.roughness.toFixed(2));
+      set('change', i.change.toFixed(2));
+      set('stability', i.stability.toFixed(2));
+      set('width', i.spectralWidth.toFixed(2));
+      set('irregularity', i.irregularity.toFixed(2));
+    });
+  }, [runtime]);
+  const reg = (m: { current: Map<string, HTMLElement> }, key: string) => (el: HTMLElement | null) => {
+    if (el) m.current.set(key, el);
+    else m.current.delete(key);
+  };
+  const heard: Array<[string, string]> = [
+    ['tempo', 'Tempo'], ['energy', 'Energy E'], ['brightness', 'Brightness B'], ['roughness', 'Roughness R'],
+    ['change', 'Change X'], ['stability', 'Stability S'], ['width', 'Spectral width W'], ['irregularity', 'Irregularity I'],
+  ];
+  const group = (g: 'line' | 'space', title: string) => (
+    <>
+      <h3>{title}</h3>
+      <ul className="sg-formulas">
+        {LINE_FORMULAS.filter((fm) => fm.group === g).map((fm) => (
+          <li key={fm.id}>
+            <div className="sg-formula-head">
+              <span>{fm.label}</span>
+              <b ref={reg(els, fm.id)}>0.00</b>
+            </div>
+            <code>{fm.text}</code>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+  return (
+    <Section title="What it hears" note="Measured from the audio. Each reading below feeds the formulas that draw the line and colour the space.">
+      <div className="sg-stats">
+        {heard.map(([k, label]) => (
+          <div className="sg-stat" key={k}>
+            <span>{label}</span>
+            <b ref={reg(hear, k)}>—</b>
+          </div>
+        ))}
+      </div>
+      {group('line', 'Formulas: the line')}
+      {group('space', 'Formulas: the space')}
     </Section>
   );
 }

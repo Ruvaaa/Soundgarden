@@ -109,3 +109,8 @@
   .sg-hero p.sg-lede { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) { .sg-hud, .sg-btn { transition: none; } }
+
+.sg-formulas { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sg-formula-head { display: flex; justify-content: space-between; font-size: 12px; }
+.sg-formula-head b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--sg-accent); }
+.sg-formulas code { display: block; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--sg-dim); }

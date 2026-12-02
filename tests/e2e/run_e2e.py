@@ -32,21 +32,26 @@ with sync_playwright() as pw:
     page.wait_for_timeout(9000)
     st = page.locator('.sg-status').inner_text(); check('demo reports a live status', 'emo' in st or 'lay' in st or 'isten' in st, st)
     centroid = page.locator('.sg-stat:has-text("Brightness") b').inner_text(); check('feature readout updates from real audio analysis', centroid not in ('—', '0 Hz'), centroid)
-    page.screenshot(path=f'{out}/02-playground-auto.png')
+    page.screenshot(path=f'{out}/02-line-playground.png')
+    check('line scene is the default picture', page.locator('.sg-seg-btn[aria-checked="true"]:has-text("The line")').count() == 1)
+    beat = page.locator('.sg-formulas li:has-text("Travel speed") b').inner_text(); check('formula readouts are live', beat != '0.00 Hz' and page.locator('.sg-formulas li').count() == 13, beat)
+    hue1 = page.locator('.sg-formulas li:has-text("Space hue") b').inner_text(); page.wait_for_timeout(6000)
+    page.screenshot(path=f'{out}/02b-line-later.png')
+    px = page.evaluate("""() => { const c = document.querySelector('.sg-stage canvas'); const x = c.getContext('2d').getImageData(4, 4, 1, 1).data; return [x[0], x[1], x[2]]; }""")
+    check('corners of the space are black', sum(px) < 40, str(px))
+    page.get_by_role('radio', name='Gardens').click(); page.wait_for_timeout(1500)
 
     for i, name in enumerate(['Ribbon Bloom', 'Particle Garden', 'Generative Waves']):
         page.get_by_role('radio', name=name).click(); page.wait_for_timeout(2500)
         page.screenshot(path=f'{out}/03-env-{i+1}-{name.split()[0].lower()}.png')
     check('environment override reflected in the inspector', page.locator('.sg-stat:has-text("Environment") b').inner_text() == 'waves')
     page.get_by_role('radio', name='Auto').click()
+    page.get_by_role('radio', name='The line').click(); page.wait_for_timeout(800)
 
+    page.get_by_role('radio', name='Gardens').click(); page.wait_for_timeout(800)
     page.locator('.sg-meter', has_text='Fragmentation').click(); page.wait_for_selector('.sg-why li')
-    check('explanation lists contributions for a parameter', page.locator('.sg-why li').count() > 0)
-    page.screenshot(path=f'{out}/04-explain.png')
-
-    page.get_by_role('button', name='Ember Orchard').click(); page.wait_for_timeout(2500)
-    page.screenshot(path=f'{out}/05-palette-override.png')
-    page.get_by_text('Back to autonomous').click(); page.wait_for_timeout(300)
+    check('explanation lists contributions for a parameter (gardens)', page.locator('.sg-why li').count() > 0)
+    page.get_by_text('Back to autonomous').click(); page.get_by_role('radio', name='The line').click(); page.wait_for_timeout(500)
 
     # file input
     page.get_by_role('radio', name='Audio file').click()
@@ -54,8 +59,8 @@ with sync_playwright() as pw:
     page.wait_for_timeout(3500)
     check('audio file plays and shows transport', page.locator('.sg-transport').count() == 1 and 'pulse_220hz' in page.locator('.sg-filename').inner_text())
     t = page.locator('.sg-time').inner_text(); check('file position advances', not t.startswith('0:00 / 0:00'), t)
-    onsets = page.locator('.sg-stat:has-text("Onsets") b').inner_text(); check('file kicks are detected as onsets', int(onsets or 0) >= 3, onsets)
-    tempo = page.locator('.sg-stat:has-text("Tempo") b').inner_text(); print('   tempo readout:', tempo)
+    tempo = page.locator('.sg-stat:has-text("Tempo") b').inner_text(); check('file tempo is measured (fixture is 120 BPM)', tempo.endswith('BPM') and 105 <= int(tempo.split()[0]) <= 135, tempo)
+    en = float(page.locator('.sg-stat:has-text("Energy E") b').inner_text()); check('file energy is measured', en > 0.05, str(en))
     page.screenshot(path=f'{out}/06-file.png')
 
     # mic (Chrome's fake device)

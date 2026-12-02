@@ -1,6 +1,8 @@
 import { AudioEngine } from './audio';
 import { createRenderer } from './render';
+import { LineRenderer } from './render/LineRenderer';
 import type { SceneRenderer } from './render';
+import { LineModel } from './translation/lineModel';
 import { TranslationEngine } from './translation/TranslationEngine';
 import type { AudioFeatures, MusicalInterpretation, Overrides, VisualParameters } from './types';
 
@@ -13,12 +15,15 @@ export interface FrameInfo {
 }
 
 export interface RendererInfo {
-  kind: 'three' | 'webgl2' | 'none';
+  kind: 'three' | 'webgl2' | 'canvas2d' | 'none';
   /** Why Three.js is not drawing, if it is not. */
   note: string;
   /** Drawing has failed and cannot recover. */
   error: string | null;
 }
+
+/** `line`: one formula-driven line in dark space (default). `gardens`: the three WebGL environments. */
+export type Scene = 'line' | 'gardens';
 
 const NO_RENDERER: RendererInfo = { kind: 'none', note: '', error: null };
 
@@ -34,6 +39,10 @@ const NO_RENDERER: RendererInfo = { kind: 'none', note: '', error: null };
 export class SoundgardenRuntime {
   readonly audio = new AudioEngine();
   readonly translation = new TranslationEngine();
+  /** The formula model behind the line scene. Always updated, so switching scenes never starts cold. */
+  readonly line = new LineModel();
+  private scene: Scene = 'line';
+  private lineRenderer: LineRenderer | null = null;
 
   private renderer: SceneRenderer | null = null;
   private rendererInfo: RendererInfo = NO_RENDERER;
@@ -71,12 +80,45 @@ export class SoundgardenRuntime {
 
   setOverrides(patch: Partial<Overrides>): void {
     this.translation.setOverrides(patch);
+    if (patch.sensitivity !== undefined) this.line.overrides.sensitivity = patch.sensitivity;
+    if (patch.seed !== undefined) this.line.setSeed(patch.seed);
+  }
+
+  getScene = (): Scene => this.scene;
+
+  /** Swaps the picture without touching audio. */
+  async setScene(scene: Scene): Promise<void> {
+    if (scene === this.scene) return;
+    this.scene = scene;
+    const container = this.container;
+    if (container) {
+      this.releaseRenderers();
+      await this.mount(container);
+    }
+    this.notifyInfo();
+  }
+
+  private releaseRenderers(): void {
+    this.renderer?.dispose();
+    this.renderer = null;
+    this.lineRenderer?.dispose();
+    this.lineRenderer = null;
   }
 
   /** Attaches a canvas to `container` and starts the frame loop. Safe to call again after `unmount()`. */
   async mount(container: HTMLElement, prefer: 'three' | 'webgl2' = 'three'): Promise<void> {
     const token = ++this.mountToken;
     this.container = container;
+    if (this.scene === 'line') {
+      const lr = new LineRenderer();
+      lr.mount(container);
+      lr.setQuality(this.quality);
+      this.lineRenderer = lr;
+      this.rendererInfo = { kind: 'canvas2d', note: '', error: lr.error };
+      this.notifyInfo();
+      this.start();
+      return;
+    }
     try {
       const { renderer, fallbackReason } = await createRenderer(prefer);
       if (token !== this.mountToken) {
@@ -100,8 +142,7 @@ export class SoundgardenRuntime {
   unmount(): void {
     this.mountToken++;
     this.stop();
-    this.renderer?.dispose();
-    this.renderer = null;
+    this.releaseRenderers();
     this.rendererInfo = NO_RENDERER;
     this.container = null;
     void this.audio.setSource(null);
@@ -138,7 +179,9 @@ export class SoundgardenRuntime {
 
     const features = this.audio.tick(now);
     const params = this.translation.update(features, dt);
-    this.renderer?.render(params, dt);
+    this.line.update(features, this.translation.interpretation, dt);
+    if (this.scene === 'line') this.lineRenderer?.draw(this.line);
+    else this.renderer?.render(params, dt);
 
     const f = this.frame;
     f.features = features;
@@ -168,6 +211,7 @@ export class SoundgardenRuntime {
     if (q !== this.quality) {
       this.quality = q;
       this.renderer?.setQuality(q);
+      this.lineRenderer?.setQuality(q);
     }
   }
 
