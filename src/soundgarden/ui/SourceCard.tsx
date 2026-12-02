@@ -82,6 +82,7 @@ export function SourceCard() {
               ? 'The microphone is on. Sound is analysed live on this device. It is not recorded, saved, or played back through your speakers.'
               : 'Your browser will ask for permission. Sound is analysed live on this device and never recorded or played back, so there is no feedback loop.'}
           </p>
+          {live && <MicMeter />}
           <div className="sg-row">{live ? action('Stop microphone', () => void controller.stopSource(), 'ghost') : action('Enable microphone', () => void controller.startSource('mic'))}</div>
         </>
       );
@@ -132,7 +133,7 @@ export function SourceCard() {
 }
 
 /** Play/pause, seek (files only) and the elapsed time. Position updates bypass React. */
-function TransportRow({ seekable }: { seekable: boolean }) {
+export function TransportRow({ seekable }: { seekable: boolean }) {
   const { runtime, controller } = useSoundgarden();
   const status = useEngineStatus();
   const playing = status.phase === 'live';
@@ -190,7 +191,7 @@ function TransportRow({ seekable }: { seekable: boolean }) {
   );
 }
 
-function VolumeRow() {
+export function VolumeRow() {
   const { runtime, controller } = useSoundgarden();
   const [volume, setVolume] = useState(runtime.audio.volume);
   return (
@@ -207,6 +208,40 @@ function VolumeRow() {
           controller.setVolume(v);
         }}
       />
+    </div>
+  );
+}
+
+/**
+ * Shows what the microphone is actually delivering, so a silent or wrong device is obvious.
+ * Updated from the frame loop, not through React.
+ */
+function MicMeter() {
+  const { runtime } = useSoundgarden();
+  const bar = useRef<HTMLElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let last = 0;
+    return runtime.onFrame(() => {
+      const now = performance.now();
+      if (now - last < 80) return;
+      last = now;
+      const db = runtime.audio.inputDb;
+      const level = Math.max(0, Math.min(1, (db + 80) / 70));
+      if (bar.current) bar.current.style.transform = `scaleX(${level})`;
+      if (text.current) text.current.textContent = db < -100 ? 'no signal' : `${Math.round(db)} dB · gain +${Math.round(runtime.audio.inputGainDb)} dB`;
+    });
+  }, [runtime]);
+  return (
+    <div className="sg-mic-meter">
+      <div className="sg-stat">
+        <span>Input level</span>
+        <span ref={text}>…</span>
+      </div>
+      <span className="sg-bar">
+        <i ref={bar} />
+      </span>
+      <p className="sg-note">If this bar never moves, the browser is using a different or muted microphone: check the device in the browser’s site settings and in Windows Sound → Input.</p>
     </div>
   );
 }

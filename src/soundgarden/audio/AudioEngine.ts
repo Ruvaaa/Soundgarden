@@ -49,6 +49,13 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private monitor: GainNode | null = null;
+  /** Between the source and the analyser. Unity for files/demo/tab/system; adaptive for the microphone (see applyInputGain). */
+  private inputGain: GainNode | null = null;
+  private agc = false;
+  private gainDb = 0;
+  private peakPre = -120;
+  /** Level the analyser is receiving before the adaptive gain, in dBFS (for the on-screen input meter). */
+  inputDb = -120;
   private source: AudioSource | null = null;
   private tapped: AudioNode | null = null;
   private offs: Array<() => void> = [];
@@ -117,6 +124,9 @@ export class AudioEngine {
     const monitor = ctx.createGain();
     monitor.gain.value = this.volume;
     monitor.connect(ctx.destination);
+    const inputGain = ctx.createGain();
+    inputGain.connect(an);
+    this.inputGain = inputGain;
     this.ctx = ctx;
     this.analyser = an;
     this.monitor = monitor;
@@ -190,8 +200,15 @@ export class AudioEngine {
       }
       const analyser = this.analyser;
       if (!analyser || !this.monitor) throw new AudioInputError('no-context', 'Audio is not ready.');
-      node.connect(analyser);
+      void analyser;
+      node.connect(this.inputGain ?? analyser);
       if (monitor) node.connect(this.monitor);
+      // Laptop and headset microphones are often very quiet with auto-gain off, so the mic gets an adaptive input gain.
+      this.agc = kind === 'mic';
+      this.gainDb = 0;
+      this.peakPre = -120;
+      this.inputDb = -120;
+      if (this.inputGain) this.inputGain.gain.value = 1;
       this.tapped = node;
       this.source = src;
       this.extractor.reset();
@@ -264,7 +281,34 @@ export class AudioEngine {
         console.warn('[soundgarden] error while stopping source', err);
       }
     }
+    this.agc = false;
+    this.gainDb = 0;
+    this.inputDb = -120;
+    if (this.inputGain) this.inputGain.gain.value = 1;
     this.extractor.reset();
+  }
+
+  /**
+   * Adaptive input gain for the microphone. The loudest recent level (slowly decaying peak of the RMS, measured before the gain)
+   * is brought toward -20 dBFS, with at most +36 dB. Room noise below about -62 dBFS is never amplified, so silence stays silent.
+   * Rises slowly (12 dB/s), falls fast (40 dB/s) so a sudden loud sound is not clipped. Never routed to the speakers.
+   */
+  private applyInputGain(dt: number): void {
+    let sum = 0;
+    for (let i = 0; i < this.td.length; i++) sum += this.td[i] * this.td[i];
+    const postDb = 10 * Math.log10(sum / this.td.length + 1e-12);
+    const preDb = postDb - this.gainDb;
+    this.inputDb = preDb;
+    if (!this.agc || !this.inputGain || !this.ctx) return;
+    this.peakPre = Math.max(preDb, this.peakPre - 2.5 * dt);
+    const wanted = this.peakPre > -62 ? clamp(-20 - this.peakPre, 0, 36) : 0;
+    const rate = (wanted > this.gainDb ? 12 : 40) * dt;
+    this.gainDb += clamp(wanted - this.gainDb, -rate, rate);
+    this.inputGain.gain.setTargetAtTime(Math.pow(10, this.gainDb / 20), this.ctx.currentTime, 0.03);
+  }
+
+  get inputGainDb(): number {
+    return this.gainDb;
   }
 
   /** Analyse one frame. Call once per animation frame with the rAF timestamp (ms). */
@@ -275,6 +319,7 @@ export class AudioEngine {
     if (this.source && this.analyser) {
       this.analyser.getFloatFrequencyData(this.freqDb);
       this.analyser.getFloatTimeDomainData(this.td);
+      this.applyInputGain(dt);
       this.extractor.process({ spectrumDb: this.freqDb, samples: this.td }, dt, this.clock);
     } else {
       // no source: feed silence so every tracker relaxes instead of freezing on the last frame
@@ -291,6 +336,7 @@ export class AudioEngine {
     this.ctx = null;
     this.analyser = null;
     this.monitor = null;
+    this.inputGain = null;
     if (ctx && ctx.state !== 'closed') await ctx.close().catch(() => undefined);
   }
 }

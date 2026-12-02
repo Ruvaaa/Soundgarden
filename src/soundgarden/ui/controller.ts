@@ -86,13 +86,12 @@ export class Controller {
     // The accent colour of the interface follows the colour the engine generates (a few times a second).
     let lastAccent = 0;
     offs.push(
-      this.runtime.onFrame((f) => {
+      this.runtime.onFrame(() => {
         const now = performance.now();
         if (now - lastAccent < 250) return;
         lastAccent = now;
-        const line = this.store.getState().scene === 'line';
-        root.style.setProperty('--sg-accent', rgbCss(line ? this.runtime.line.style.glow : f.params.colour.accent));
-        root.style.setProperty('--sg-accent-soft', rgbCss(line ? this.runtime.line.style.glow : f.params.colour.stops[2], 0.35));
+        root.style.setProperty('--sg-accent', rgbCss(this.runtime.line.style.glow));
+        root.style.setProperty('--sg-accent-soft', rgbCss(this.runtime.line.style.glow, 0.35));
       }),
     );
 
@@ -140,7 +139,6 @@ export class Controller {
 
   async loadFile(file: File): Promise<void> {
     this.store.set({ selected: 'file' });
-    if (this.store.getState().mode === 'hero') this.setMode('playground');
     await this.runtime.audio.setSource('file', file);
   }
 
@@ -172,15 +170,7 @@ export class Controller {
     else clearTimeout(this.hudTimer);
   }
 
-  private ensureSomeSound(): void {
-    const s = this.store.getState();
-    if (!s.selected && !this.runtime.audio.sourceId && this.runtime.audio.getStatus().phase !== 'starting') {
-      void this.selectSource('demo');
-    }
-  }
-
   async enterImmersive(): Promise<void> {
-    this.ensureSomeSound();
     this.setMode('immersive');
     try {
       await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
@@ -191,13 +181,12 @@ export class Controller {
 
   exitImmersive(fromFullscreenEvent = false): void {
     if (this.store.getState().mode !== 'immersive') return;
-    this.setMode('playground');
+    this.setMode('studio');
     if (!fromFullscreenEvent && document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
   }
 
   enterPlayground(): void {
-    this.ensureSomeSound();
-    this.setMode('playground');
+    this.setMode(this.store.getState().mode === 'playground' ? 'studio' : 'playground');
   }
 
   togglePanel(force?: boolean): void {
@@ -236,12 +225,6 @@ export class Controller {
     this.setOverrides({ seed: Math.floor(Math.random() * 1_000_000) + 1 });
   }
 
-  setScene(scene: 'line' | 'gardens'): void {
-    if (this.store.getState().scene === scene) return;
-    this.store.set({ scene });
-    void this.runtime.setScene(scene);
-  }
-
   /** `null` returns control to the autonomous environment director. */
   setEnvironment(env: EnvironmentId | null): void {
     this.setOverrides({ environment: env });
@@ -264,9 +247,9 @@ export class Controller {
     if (k === 'i') {
       if (state.mode === 'immersive') this.exitImmersive();
       else void this.enterImmersive();
-    } else if (k === 'h' && state.mode === 'playground') {
+    } else if (k === 'h' && state.mode !== 'immersive') {
       this.togglePanel();
-    } else if (k >= '1' && k <= '4' && state.mode !== 'hero') {
+    } else if (k >= '1' && k <= '4') {
       const env = ENVIRONMENT_ORDER[Number(k) - 1];
       if (env !== undefined) this.setEnvironment(env);
     } else if (k === ' ' && tag !== 'BUTTON' && this.runtime.audio.transport) {

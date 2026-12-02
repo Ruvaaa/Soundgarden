@@ -5,9 +5,7 @@ import { LINE_FORMULAS } from '../translation/lineModel';
 import type { Explanation, ScalarKey } from '../types';
 import { useSoundgarden, useUi } from './context';
 import { hueName } from './format';
-import { Icon } from './icons';
 import { Range } from './Range';
-import { SourceSection } from './Soundgarden';
 
 const ENV_CHOICES = [
   { id: null, label: 'Auto' },
@@ -30,33 +28,14 @@ const WATCHED: ReadonlyArray<{ key: ScalarKey; label: string }> = [
   { key: 'texture', label: 'Texture' },
 ];
 
+/** Creative playground drawer: optional overrides, the formulas behind the line, and the parameters the world is generated from. */
 export function Playground() {
-  const { controller } = useSoundgarden();
-  const { panelHidden, scene } = useUi();
   return (
-    <>
-      <div className="sg-topbar">
-        <strong>Soundgarden</strong>
-        <span className="sg-grow" />
-        <button type="button" className="sg-btn ghost small" onClick={() => controller.togglePanel()}>
-          <Icon name="sliders" /> {panelHidden ? 'Show panel' : 'Hide panel'}
-        </button>
-        <button type="button" className="sg-btn primary small" onClick={() => void controller.enterImmersive()}>
-          <Icon name="expand" /> Immersive
-        </button>
-        <button type="button" className="sg-btn ghost small" onClick={() => controller.setMode('hero')}>
-          Home
-        </button>
-      </div>
-      {!panelHidden && (
-        <aside className="sg-panel" aria-label="Playground">
-          <SourceSection />
-          <SceneSection />
-          {scene === 'line' ? <LineFormulas /> : <Interpretation />}
-          <Overrides />
-        </aside>
-      )}
-    </>
+    <aside className="sg-panel sg-drawer" aria-label="Playground">
+      <Overrides />
+      <LineFormulas />
+      <Interpretation />
+    </aside>
   );
 }
 
@@ -212,8 +191,8 @@ function Interpretation() {
 
 function Overrides() {
   const { runtime, controller } = useSoundgarden();
-  const { overrides, scene } = useUi();
-  const gardens = scene === 'gardens';
+  const { overrides } = useUi();
+  const gardens = true;
   const pin = (key: 'motion' | 'density' | 'complexity' | 'shape', label: string) => {
     const v = overrides[key];
     return (
@@ -281,25 +260,8 @@ function Overrides() {
   );
 }
 
-function SceneSection() {
-  const { controller } = useSoundgarden();
-  const { scene } = useUi();
-  return (
-    <Section title="Picture">
-      <div className="sg-seg" role="radiogroup" aria-label="Picture">
-        <button type="button" role="radio" aria-checked={scene === 'line'} className="sg-seg-btn" onClick={() => controller.setScene('line')}>
-          The line
-        </button>
-        <button type="button" role="radio" aria-checked={scene === 'gardens'} className="sg-seg-btn" onClick={() => controller.setScene('gardens')}>
-          Gardens
-        </button>
-      </div>
-    </Section>
-  );
-}
-
 /**
- * The line scene: what is measured, and the formula behind every property of the line and the space.
+ * The line: what is measured, and the formula behind every property of the line and the space.
  * Values are written to the DOM from the frame loop (no React re-render per frame).
  */
 function LineFormulas() {

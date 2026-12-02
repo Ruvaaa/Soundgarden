@@ -22,9 +22,6 @@ export interface RendererInfo {
   error: string | null;
 }
 
-/** `line`: one formula-driven line in dark space (default). `gardens`: the three WebGL environments. */
-export type Scene = 'line' | 'gardens';
-
 const NO_RENDERER: RendererInfo = { kind: 'none', note: '', error: null };
 
 /**
@@ -39,10 +36,16 @@ const NO_RENDERER: RendererInfo = { kind: 'none', note: '', error: null };
 export class SoundgardenRuntime {
   readonly audio = new AudioEngine();
   readonly translation = new TranslationEngine();
-  /** The formula model behind the line scene. Always updated, so switching scenes never starts cold. */
+  /**
+   * The line: the origin of everything. In silence it is the whole picture. As the music develops, `line.emergence` rises
+   * and the world (Ribbon Bloom / Particle Garden / Generative Waves) grows out of it, layered on top.
+   */
   readonly line = new LineModel();
-  private scene: Scene = 'line';
   private lineRenderer: LineRenderer | null = null;
+  private lineHost: HTMLElement | null = null;
+  private worldHost: HTMLElement | null = null;
+  /** Scratch copy of the generated parameters, scaled by emergence before the world draws them (no per-frame allocation). */
+  private worldParams: VisualParameters | null = null;
 
   private renderer: SceneRenderer | null = null;
   private rendererInfo: RendererInfo = NO_RENDERER;
@@ -55,7 +58,6 @@ export class SoundgardenRuntime {
   private govTimer = 0;
   private govCooldown = 0;
   private fallbackBusy = false;
-  private container: HTMLElement | null = null;
   private readonly frameListeners = new Set<(f: FrameInfo) => void>();
   private readonly infoListeners = new Set<() => void>();
   private readonly frame: FrameInfo;
@@ -84,58 +86,51 @@ export class SoundgardenRuntime {
     if (patch.seed !== undefined) this.line.setSeed(patch.seed);
   }
 
-  getScene = (): Scene => this.scene;
-
-  /** Swaps the picture without touching audio. */
-  async setScene(scene: Scene): Promise<void> {
-    if (scene === this.scene) return;
-    this.scene = scene;
-    const container = this.container;
-    if (container) {
-      this.releaseRenderers();
-      await this.mount(container);
-    }
-    this.notifyInfo();
-  }
-
   private releaseRenderers(): void {
     this.renderer?.dispose();
     this.renderer = null;
     this.lineRenderer?.dispose();
     this.lineRenderer = null;
+    this.lineHost?.remove();
+    this.worldHost?.remove();
+    this.lineHost = null;
+    this.worldHost = null;
   }
 
-  /** Attaches a canvas to `container` and starts the frame loop. Safe to call again after `unmount()`. */
+  /** Attaches the layers to `container` and starts the frame loop. Safe to call again after `unmount()`. */
   async mount(container: HTMLElement, prefer: 'three' | 'webgl2' = 'three'): Promise<void> {
     const token = ++this.mountToken;
-    this.container = container;
-    if (this.scene === 'line') {
-      const lr = new LineRenderer();
-      lr.mount(container);
-      lr.setQuality(this.quality);
-      this.lineRenderer = lr;
-      this.rendererInfo = { kind: 'canvas2d', note: '', error: lr.error };
-      this.notifyInfo();
-      this.start();
-      return;
-    }
+    const layer = (blend: boolean): HTMLElement => {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:absolute;inset:0;' + (blend ? 'pointer-events:none;mix-blend-mode:screen;opacity:0;' : '');
+      container.appendChild(el);
+      return el;
+    };
+    // layer 1: the line and its dark space (always drawn). layer 2: the world, faded in by emergence.
+    this.lineHost = layer(false);
+    this.worldHost = layer(true);
+    const lr = new LineRenderer();
+    lr.mount(this.lineHost);
+    lr.setQuality(this.quality);
+    this.lineRenderer = lr;
+    this.start();
     try {
       const { renderer, fallbackReason } = await createRenderer(prefer);
-      if (token !== this.mountToken) {
+      if (token !== this.mountToken || !this.worldHost) {
         renderer.dispose(); // unmounted (or remounted) while Three.js was loading
         return;
       }
       this.renderer = renderer;
       this.rendererInfo = { kind: renderer.backendKind, note: fallbackReason ? `Three.js unavailable (${fallbackReason}); using WebGL2.` : '', error: null };
-      renderer.mount(container);
+      renderer.mount(this.worldHost);
       renderer.setQuality(this.quality);
     } catch (err) {
       if (token !== this.mountToken) return;
+      // the line still works without WebGL; only the world is unavailable
       this.rendererInfo = { kind: 'none', note: '', error: err instanceof Error ? err.message : String(err) };
-      console.error('[soundgarden] could not start rendering:', err);
+      console.error('[soundgarden] could not start the world renderer:', err);
     }
     this.notifyInfo();
-    this.start();
   }
 
   /** Stops the loop, releases the renderer and ends any audio input. */
@@ -144,7 +139,6 @@ export class SoundgardenRuntime {
     this.stop();
     this.releaseRenderers();
     this.rendererInfo = NO_RENDERER;
-    this.container = null;
     void this.audio.setSource(null);
   }
 
@@ -180,8 +174,9 @@ export class SoundgardenRuntime {
     const features = this.audio.tick(now);
     const params = this.translation.update(features, dt);
     this.line.update(features, this.translation.interpretation, dt);
-    if (this.scene === 'line') this.lineRenderer?.draw(this.line);
-    else this.renderer?.render(params, dt);
+    this.line.harmonise(params.colour.accent, params.colour.stops[4]);
+    this.lineRenderer?.draw(this.line);
+    this.drawWorld(params, dt);
 
     const f = this.frame;
     f.features = features;
@@ -193,6 +188,25 @@ export class SoundgardenRuntime {
     this.checkRenderer();
     this.govern(dt);
   };
+
+  /** The world grows out of the line: its opacity and intensity follow `line.emergence`; at 0 it is not drawn at all. */
+  private drawWorld(params: Readonly<VisualParameters>, dt: number): void {
+    const host = this.worldHost;
+    const r = this.renderer;
+    if (!host || !r) return;
+    const em = this.line.emergence;
+    host.style.opacity = em < 0.004 ? '0' : String(Math.min(1, em * 1.15));
+    if (em < 0.004) return;
+    const w = (this.worldParams ??= { ...(params as VisualParameters) });
+    Object.assign(w, params);
+    w.intensity *= (0.3 + 0.7 * em) * 0.55;
+    w.density *= em;
+    w.particleEnergy *= em;
+    w.complexity *= Math.pow(em, 0.7);
+    w.layering *= em;
+    w.glow *= em * 0.6;
+    r.render(w, dt);
+  }
 
   /** Adaptive quality: lower render resolution and particle budgets if frames run long, recover when there is headroom. */
   private govern(dt: number): void {
@@ -220,9 +234,9 @@ export class SoundgardenRuntime {
     const r = this.renderer;
     if (!r || !r.error || this.fallbackBusy) return;
     const reason = r.error;
-    if (r.backendKind === 'three' && this.container) {
+    if (r.backendKind === 'three' && this.worldHost) {
       this.fallbackBusy = true;
-      const container = this.container;
+      const container = this.worldHost;
       const token = ++this.mountToken;
       console.warn('[soundgarden] Three.js failed, switching to WebGL2:', reason);
       r.dispose();

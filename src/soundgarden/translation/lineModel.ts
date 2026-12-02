@@ -32,6 +32,7 @@ export interface LineFormula {
 }
 
 export const LINE_FORMULAS: readonly LineFormula[] = [
+  { id: 'emerge', group: 'line', label: 'Emergence', text: 'drive = 0.45·E + 0.35·activity + 0.2·W   target = smoothstep(0.12, 0.62, drive)·listening   (rises over ~3 s, fades over ~9 s)', unit: '' },
   { id: 'beat', group: 'line', label: 'Travel speed', text: 'ν = tempo/60   φ ← φ + 2π·ν·dir·dt', unit: 'Hz' },
   { id: 'cycles', group: 'line', label: 'Wave count', text: 'k = 1 + 7·B', unit: 'waves' },
   { id: 'amp', group: 'line', label: 'Height', text: 'A = 0.04 + 0.34·(0.55·E + 0.45·M)^0.8', unit: '' },
@@ -42,7 +43,7 @@ export const LINE_FORMULAS: readonly LineFormula[] = [
   { id: 'warp', group: 'line', label: 'Time warp', text: 'u′ = u + 0.15·I·sin(2πu + 0.3φ)', unit: '' },
   { id: 'spike', group: 'line', label: 'Hit position', text: 'x₀ = 2·B − 1   height = impact   width = 0.04 + 0.3·(1 − B)', unit: '' },
   { id: 'bgHue', group: 'space', label: 'Space hue', text: 'h = 265° − 300°·B   (glides, τ = (0.6 + 14·S) / (1 + 3·X))', unit: '°' },
-  { id: 'bgLight', group: 'space', label: 'Space lightness', text: 'L = 0.015 + 0.2·E^1.1 + 0.1·impact', unit: '' },
+  { id: 'bgLight', group: 'space', label: 'Space lightness', text: 'L = (0.015 + 0.2·E^1.1 + 0.1·impact)·(1 − 0.75·emergence)', unit: '' },
   { id: 'bgChroma', group: 'space', label: 'Space colour', text: 'C = 0.05 + 0.22·(0.6·E + 0.4·sparkle)', unit: '' },
   { id: 'lineHue', group: 'space', label: 'Line hue', text: 'h_line = h + 20° + 150°·R', unit: '°' },
 ];
@@ -90,6 +91,8 @@ export class LineModel {
     lineWidth: 2, glowRadius: 12, centreY: 0,
   };
   overrides: LineOverrides = { sensitivity: 1, seed: 1 };
+  /** 0 = only the line (silence) … 1 = the full world has grown out of it. Slow in both directions. */
+  emergence = 0;
 
   // ---- state that integrates over time ----
   private phase = 0;
@@ -119,6 +122,7 @@ export class LineModel {
     this.phase = 0;
     this.nu = 0.15;
     this.hue = 265;
+    this.emergence = 0;
     this.imp.age.fill(99);
     this.imp.power.fill(0);
     this.lastImpactCount = 0;
@@ -192,12 +196,20 @@ export class LineModel {
     for (let n = 0; n < MAX_IMPULSES; n++) this.imp.age[n] += dt;
     v.spike = 2 * B - 1;
 
+    // ---- EMERGENCE: how much of a world has grown out of the line ---------------------------------
+    const drive = 0.45 * E + 0.35 * clamp01(i.activity) + 0.2 * W;
+    const x = clamp01((drive - 0.12) / (0.62 - 0.12));
+    const target = x * x * (3 - 2 * x) * clamp01(listening * 1.5);
+    this.emergence = ema(this.emergence, target, dt, target > this.emergence ? 3 : 9);
+    v.emerge = this.emergence;
+
     // ---- SPACE ---------------------------------------------------------------------------
     const hueTarget = 265 - 300 * B;
     const tau = (0.6 + 14 * S) / (1 + 3 * X);
     const dh = ((hueTarget - this.hue + 540) % 360) - 180; // shortest way round the colour wheel
     this.hue = wrapDeg(this.hue + dh * (1 - Math.exp(-dt / tau)));
-    const L = 0.015 + 0.2 * Math.pow(E, 1.1) + 0.1 * clamp01(i.impact);
+    // as the world grows out of the line it supplies the atmosphere, so the plain tinted space steps back
+    const L = (0.015 + 0.2 * Math.pow(E, 1.1) + 0.1 * clamp01(i.impact)) * (1 - 0.75 * this.emergence);
     const C = 0.05 + 0.22 * (0.6 * E + 0.4 * clamp01(i.sparkle));
     const lineHue = wrapDeg(this.hue + 20 + 150 * R);
     v.bgHue = this.hue;
@@ -216,6 +228,16 @@ export class LineModel {
     s.lineWidth = 1.2 + 3 * M;
     s.glowRadius = 6 + 40 * E;
     s.centreY = 0;
+  }
+
+  /** As the world emerges, the line takes on the world's palette so the two read as one picture. */
+  harmonise(accent: Rgb, light: Rgb): void {
+    const m = clamp01(this.emergence * 1.2);
+    const s = this.style;
+    for (let c = 0; c < 3; c++) {
+      s.glow[c] = s.glow[c] + (accent[c] - s.glow[c]) * 0.85 * m;
+      s.line[c] = s.line[c] + (light[c] - s.line[c]) * 0.7 * m;
+    }
   }
 
   /** Height of the line at u in 0..1 (left to right), in units of half the stage height, −1..1. */

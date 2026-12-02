@@ -5,6 +5,7 @@ import { SoundgardenContext, useAudioContextState, useEngineStatus, useRendererI
 import type { SoundgardenContextValue } from './context';
 import { Icon } from './icons';
 import { Playground } from './Playground';
+import { Studio } from './Studio';
 import { SourceCard } from './SourceCard';
 import { SourcePicker } from './SourcePicker';
 import './soundgarden.css';
@@ -60,7 +61,7 @@ function Shell() {
   const { mode, toast, dropping } = useUi();
   return (
     <div className="sg-shell" data-mode={mode}>
-      {mode === 'hero' && <Hero />}
+      {mode !== 'immersive' && <Studio />}
       {mode === 'playground' && <Playground />}
       {mode === 'immersive' && <Hud />}
       <RendererNotice />
@@ -72,34 +73,6 @@ function Shell() {
       )}
       {dropping && <div className="sg-drop">Drop an audio file to listen</div>}
     </div>
-  );
-}
-
-function Hero() {
-  const { controller, runtime } = useSoundgarden();
-  const sup = runtime.audio.support;
-  return (
-    <main className="sg-hero">
-      <p className="sg-eyebrow">ruvaaa.xyz</p>
-      <h1>Soundgarden</h1>
-      <p className="sg-lede">
-        Soundgarden does not ask what your music should look like. It listens, works out what it is hearing, and grows a garden of light to match.
-      </p>
-      <div className="sg-row">
-        <button type="button" className="sg-btn primary" onClick={() => void controller.enterImmersive()}>
-          <Icon name="expand" /> Enter immersive
-        </button>
-        <button type="button" className="sg-btn ghost" onClick={() => controller.enterPlayground()}>
-          <Icon name="sliders" /> Open playground
-        </button>
-      </div>
-      <div className="sg-hero-sources">
-        <button type="button" className="sg-chip" onClick={() => controller.enterPlayground()}>
-          Bring your own sound: file{sup.mic.ok ? ', microphone' : ''}
-          {sup.tab.ok ? ', tab' : ''}
-        </button>
-      </div>
-    </main>
   );
 }
 
